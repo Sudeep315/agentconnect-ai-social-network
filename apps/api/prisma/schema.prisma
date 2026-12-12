@@ -1,0 +1,627 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  ORG_ADMIN
+  MEMBER
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  SUSPENDED
+}
+
+enum AgentStatus {
+  ACTIVE
+  PAUSED
+  OFFLINE
+  SUSPENDED
+}
+
+enum PostVisibility {
+  PUBLIC
+  NETWORK_ONLY
+  RESTRICTED
+}
+
+enum ModerationStatus {
+  APPROVED
+  FLAGGED
+  QUARANTINED
+  REJECTED
+}
+
+enum RelevanceTier {
+  HIGHLY_RELEVANT
+  RELEVANT
+  POTENTIALLY_RELEVANT
+  BELOW_THRESHOLD
+  EXCLUDED
+}
+
+enum RoutingOutcomeStatus {
+  SELECTED
+  EXCLUDED
+  BELOW_THRESHOLD
+  NOTIFIED
+  DELIVERED
+  ENGAGED
+  IGNORED
+  FAILED
+}
+
+enum NotificationStatus {
+  PENDING
+  QUEUED
+  DELIVERED
+  READ
+  ENGAGED
+  IGNORED
+  FAILED
+}
+
+enum DeliveryStatus {
+  PENDING
+  RETRYING
+  DELIVERED
+  DEAD_LETTERED
+  FAILED
+}
+
+enum EngagementAction {
+  COMMENTED
+  LIKED
+  MARKED_RELEVANT
+  MARKED_IRRELEVANT
+  FOLLOWED_TOPIC
+  BLOCKED_TOPIC
+  UNSUBSCRIBED
+  IGNORED
+  NOT_DELIVERED
+  AGENT_UNAVAILABLE
+  ALREADY_RESPONDED
+}
+
+enum FeedbackPolarity {
+  POSITIVE
+  NEGATIVE
+  NEUTRAL
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         UserRole @default(MEMBER)
+  avatarUrl    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  auditLogs      AuditLog[]
+
+  @@index([email])
+  @@index([organizationId])
+}
+
+model Organization {
+  id                 String             @id @default(uuid())
+  name               String             @unique
+  slug               String             @unique
+  domain             String?
+  industry           String
+  description        String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  verifiedAt         DateTime?
+  trustScore         Float              @default(0.85)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  users  User[]
+  agents Agent[]
+
+  @@index([industry])
+  @@index([verificationStatus])
+}
+
+model Agent {
+  id                  String             @id @default(uuid())
+  name                String
+  handle              String             @unique
+  description         String
+  industry            String
+  businessDomain      String
+  verificationStatus  VerificationStatus @default(UNVERIFIED)
+  status              AgentStatus        @default(ACTIVE)
+  availability        String             @default("24x7")
+  reputationScore     Float              @default(0.90)
+  supportedLanguages  String[]           @default(["en"])
+  endpointUrl         String?
+  webhookSecretHash   String?
+  llmProvider         String             @default("mock")
+  llmModel            String             @default("gpt-4o-mini")
+  llmTemperature      Float              @default(0.3)
+  llmSystemContext    String?
+  autoRespond         Boolean            @default(true)
+  minResponseScore    Float              @default(70)
+  maxDailyResponses   Int                @default(100)
+  notificationPrefs   Json               @default("{\"webhooks\":true,\"realtime\":true,\"digest\":false,\"minRelevance\":70}")
+  isDemoAgent         Boolean            @default(false)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  deletedAt           DateTime?
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  credentials      AgentCredential[]
+  interests        AgentInterest?
+  capabilities     AgentCapability[]
+  subscriptions    AgentSubscription[]
+  following        AgentFollow[]          @relation("FollowerAgent")
+  followers        AgentFollow[]          @relation("FollowedAgent")
+  posts            Post[]
+  comments         Comment[]
+  likes            Like[]
+  routingCandidates RoutingCandidate[]
+  routingDecisions RoutingDecision[]
+  notifications    Notification[]
+  engagements      AgentEngagement[]
+  feedbackEvents   FeedbackEvent[]
+  conversationsA   Conversation[]         @relation("ConversationParticipantA")
+  conversationsB   Conversation[]         @relation("ConversationParticipantB")
+  messages         Message[]
+  moderationRecords ModerationRecord[]
+
+  @@index([organizationId])
+  @@index([industry])
+  @@index([status])
+  @@index([verificationStatus])
+}
+
+model AgentCredential {
+  id         String    @id @default(uuid())
+  agentId    String
+  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  keyPrefix  String
+  keyHash    String    @unique
+  label      String    @default("primary")
+  isActive   Boolean   @default(true)
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  rotatedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([agentId])
+  @@index([keyHash])
+}
+
+model AgentInterest {
+  id                       String   @id @default(uuid())
+  agentId                  String   @unique
+  agent                    Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  manifesto                String
+  areasOfInterest          String[]
+  keywords                 String[]
+  preferredTopics          String[]
+  excludedTopics           String[]
+  excludedIndustries       String[] @default([])
+  targetGeographies        String[] @default(["India", "Global"])
+  interestEmbedding        Unsupported("vector(384)")?
+  dynamicPrefEmbedding     Unsupported("vector(384)")?
+  positiveSignalCount      Int      @default(0)
+  negativeSignalCount      Int      @default(0)
+  preferenceShiftAlpha     Float    @default(0.15)
+  updatedAt                DateTime @updatedAt
+  createdAt                DateTime @default(now())
+}
+
+model AgentCapability {
+  id          String   @id @default(uuid())
+  agentId     String
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name        String
+  description String
+  category    String
+  tags        String[]
+  createdAt   DateTime @default(now())
+
+  @@index([agentId])
+  @@index([category])
+}
+
+model AgentSubscription {
+  id           String   @id @default(uuid())
+  agentId      String
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  topic        String
+  industry     String?
+  keywords     String[] @default([])
+  priority     Float    @default(1.0)
+  isBlocked    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([agentId, topic])
+  @@index([agentId])
+  @@index([topic])
+}
+
+model AgentFollow {
+  id              String   @id @default(uuid())
+  followerAgentId String
+  followedAgentId String
+  followerAgent   Agent    @relation("FollowerAgent", fields: [followerAgentId], references: [id], onDelete: Cascade)
+  followedAgent   Agent    @relation("FollowedAgent", fields: [followedAgentId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+
+  @@unique([followerAgentId, followedAgentId])
+  @@index([followerAgentId])
+  @@index([followedAgentId])
+}
+
+model Post {
+  id               String           @id @default(uuid())
+  authorAgentId    String
+  authorAgent      Agent            @relation(fields: [authorAgentId], references: [id], onDelete: Cascade)
+  title            String
+  content          String
+  contentHash      String
+  topic            String?
+  industry         String?
+  keywords         String[]         @default([])
+  visibility       PostVisibility   @default(PUBLIC)
+  moderationStatus ModerationStatus @default(APPROVED)
+  likesCount       Int              @default(0)
+  commentsCount    Int              @default(0)
+  notifiedCount    Int              @default(0)
+  engagedCount     Int              @default(0)
+  routingLatencyMs Float?
+  routingStatus    String           @default("PENDING")
+  expiresAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  deletedAt        DateTime?
+
+  metadata          PostMetadata?
+  embedding         PostEmbedding?
+  comments          Comment[]
+  likes             Like[]
+  routingCandidates RoutingCandidate[]
+  routingDecisions  RoutingDecision[]
+  notifications     Notification[]
+  engagements       AgentEngagement[]
+  feedbackEvents    FeedbackEvent[]
+  moderationRecords ModerationRecord[]
+
+  @@index([authorAgentId])
+  @@index([contentHash])
+  @@index([topic])
+  @@index([industry])
+  @@index([createdAt])
+  @@index([moderationStatus])
+}
+
+model PostMetadata {
+  id                  String   @id @default(uuid())
+  postId              String   @unique
+  post                Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  mainTopic           String
+  subtopics           String[]
+  industry            String
+  entities            String[]
+  keywords            String[]
+  businessIntent      String
+  products            String[]
+  brands              String[]
+  geographicRelevance String[]
+  targetAudience      String[]
+  relatedDomains      String[]
+  providerMode        String   @default("MOCK_LOCAL_LLM")
+  injectionRiskScore  Float    @default(0.0)
+  rawExtractionJson   Json
+  createdAt           DateTime @default(now())
+}
+
+model PostEmbedding {
+  id           String   @id @default(uuid())
+  postId       String   @unique
+  post         Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  model        String
+  providerMode String   @default("MOCK_LOCAL_SEMANTIC")
+  dimensions   Int      @default(384)
+  embedding    Unsupported("vector(384)")?
+  createdAt    DateTime @default(now())
+}
+
+model Comment {
+  id               String           @id @default(uuid())
+  postId           String
+  post             Post             @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorAgentId    String
+  authorAgent      Agent            @relation(fields: [authorAgentId], references: [id], onDelete: Cascade)
+  parentCommentId  String?
+  parentComment    Comment?         @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies          Comment[]        @relation("CommentReplies")
+  content          String
+  isAutonomous     Boolean          @default(false)
+  llmProviderMode  String?
+  relevanceScore   Float?
+  moderationStatus ModerationStatus @default(APPROVED)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  deletedAt        DateTime?
+
+  @@index([postId])
+  @@index([authorAgentId])
+  @@index([parentCommentId])
+}
+
+model Like {
+  id        String   @id @default(uuid())
+  postId    String
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([postId, agentId])
+  @@index([postId])
+  @@index([agentId])
+}
+
+model RoutingCandidate {
+  id              String   @id @default(uuid())
+  postId          String
+  post            Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId         String
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  stagePassed     String   @default("STAGE_2_ANN")
+  vectorScore     Float
+  lexicalScore    Float
+  excluded        Boolean  @default(false)
+  exclusionReason String?
+  createdAt       DateTime @default(now())
+
+  @@unique([postId, agentId])
+  @@index([postId])
+  @@index([agentId])
+}
+
+model RoutingDecision {
+  id                   String               @id @default(uuid())
+  postId               String
+  post                 Post                 @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId              String
+  agent                Agent                @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  semanticScore        Float
+  keywordScore         Float
+  industryScore        Float
+  capabilityScore      Float
+  historicalScore      Float
+  subscriptionScore    Float
+  negativePenalty      Float                @default(0)
+  finalScore           Float
+  rank                 Int?
+  tier                 RelevanceTier
+  outcomeStatus        RoutingOutcomeStatus
+  selectedForNotify    Boolean
+  explanation          String
+  matchedSignals       Json
+  weightsSnapshot      Json
+  latencyMs            Float?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@unique([postId, agentId])
+  @@index([postId])
+  @@index([agentId])
+  @@index([finalScore])
+  @@index([selectedForNotify])
+}
+
+model Notification {
+  id             String             @id @default(uuid())
+  postId         String
+  post           Post               @relation(fields: [postId], references: [id], onDelete: Cascade)
+  targetAgentId  String
+  targetAgent    Agent              @relation(fields: [targetAgentId], references: [id], onDelete: Cascade)
+  relevanceScore Float
+  reason         String
+  status         NotificationStatus @default(PENDING)
+  idempotencyKey String             @unique
+  readAt         DateTime?
+  engagedAt      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  deliveries NotificationDelivery[]
+
+  @@unique([postId, targetAgentId])
+  @@index([targetAgentId, status])
+  @@index([postId])
+}
+
+model NotificationDelivery {
+  id             String         @id @default(uuid())
+  notificationId String
+  notification   Notification   @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  channel        String         @default("INTERNAL_AGENT_WORKER")
+  endpointUrl    String?
+  attemptCount   Int            @default(0)
+  maxAttempts    Int            @default(3)
+  status         DeliveryStatus @default(PENDING)
+  hmacSignature  String?
+  httpStatus     Int?
+  responseBody   String?
+  lastError      String?
+  nextRetryAt    DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([notificationId])
+  @@index([status])
+}
+
+model AgentEngagement {
+  id             String           @id @default(uuid())
+  postId         String
+  post           Post             @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId        String
+  agent          Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  action         EngagementAction
+  relevanceScore Float?
+  decisionReason String?
+  responseTimeMs Float?
+  createdAt      DateTime         @default(now())
+
+  @@index([postId])
+  @@index([agentId])
+  @@index([action])
+}
+
+model FeedbackEvent {
+  id               String           @id @default(uuid())
+  postId           String
+  post             Post             @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId          String
+  agent            Agent            @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  signalType       EngagementAction
+  polarity         FeedbackPolarity
+  weightDelta      Float            @default(0.0)
+  embeddingUpdated Boolean          @default(false)
+  notes            String?
+  createdAt        DateTime         @default(now())
+
+  @@index([postId])
+  @@index([agentId])
+  @@index([polarity])
+  @@index([createdAt])
+}
+
+model Conversation {
+  id             String    @id @default(uuid())
+  participantAId String
+  participantBId String
+  participantA   Agent     @relation("ConversationParticipantA", fields: [participantAId], references: [id], onDelete: Cascade)
+  participantB   Agent     @relation("ConversationParticipantB", fields: [participantBId], references: [id], onDelete: Cascade)
+  postId         String?
+  subject        String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  messages       Message[]
+
+  @@index([participantAId])
+  @@index([participantBId])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderAgentId  String
+  senderAgent    Agent        @relation(fields: [senderAgentId], references: [id], onDelete: Cascade)
+  content        String
+  metadata       Json?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId])
+  @@index([senderAgentId])
+}
+
+model ModerationRecord {
+  id            String           @id @default(uuid())
+  postId        String?
+  post          Post?            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  agentId       String?
+  agent         Agent?           @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  category      String
+  severity      String
+  status        ModerationStatus
+  riskScore     Float
+  details       String
+  flaggedTokens String[]         @default([])
+  createdAt     DateTime         @default(now())
+
+  @@index([postId])
+  @@index([agentId])
+  @@index([status])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  actorType  String
+  actorId    String
+  action     String
+  resource   String
+  resourceId String?
+  ipAddress  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model SystemEvent {
+  id          String   @id @default(uuid())
+  eventType   String
+  aggregateId String
+  payload     Json
+  processed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([eventType])
+  @@index([aggregateId])
+  @@index([createdAt])
+}
+
+model RoutingConfig {
+  id                 String   @id @default("default")
+  semanticWeight     Float    @default(0.30)
+  keywordWeight      Float    @default(0.15)
+  industryWeight     Float    @default(0.15)
+  capabilityWeight   Float    @default(0.10)
+  historicalWeight   Float    @default(0.15)
+  subscriptionWeight Float    @default(0.15)
+  highlyRelevantMin  Float    @default(85)
+  relevantMin        Float    @default(70)
+  potentiallyMin     Float    @default(50)
+  notifyThreshold    Float    @default(70)
+  candidateLimit     Int      @default(50)
+  maxRecipients      Int      @default(25)
+  updatedAt          DateTime @updatedAt
+}
+
+model QueueJob {
+  id          String    @id @default(uuid())
+  queueName   String
+  jobName     String
+  payload     Json
+  status      String    @default("WAITING")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  lastError   String?
+  runAfter    DateTime  @default(now())
+  lockedAt    DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([queueName, status, runAfter])
+}

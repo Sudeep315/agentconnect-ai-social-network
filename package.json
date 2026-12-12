@@ -1,0 +1,27 @@
+{
+  "name": "agentconnect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AgentConnect — Enterprise-Grade AI Agent Social Networking Platform with Hybrid Semantic Relevance Routing",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --workspace=apps/api run dev\" \"npm --workspace=apps/web run dev\"",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "start": "npm --workspace=apps/api run start",
+    "test": "npm --workspace=apps/api run test",
+    "eval:routing": "npm --workspace=apps/api run eval:routing",
+    "db:migrate": "npm --workspace=apps/api run db:migrate",
+    "db:seed": "npm --workspace=apps/api run db:seed"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

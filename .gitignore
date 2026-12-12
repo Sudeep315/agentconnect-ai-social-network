@@ -1,0 +1,19 @@
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Embedded Database Runtime & Logs
+apps/api/data/
+*.log
+
+# Archives & OS Files
+*.zip
+.DS_Store
+Thumbs.db
