@@ -19,6 +19,17 @@ routingRouter.post('/simulate', async (req, res, next) => {
         authorAgentId: z.string().uuid().optional(),
         title: z.string().min(2).max(255),
         content: z.string().min(5).max(5000),
+        weightsOverride: z
+          .object({
+            semanticWeight: z.number().min(0).max(1).optional(),
+            keywordWeight: z.number().min(0).max(1).optional(),
+            industryWeight: z.number().min(0).max(1).optional(),
+            capabilityWeight: z.number().min(0).max(1).optional(),
+            historicalWeight: z.number().min(0).max(1).optional(),
+            subscriptionWeight: z.number().min(0).max(1).optional(),
+            notifyThreshold: z.number().min(0).max(100).optional(),
+          })
+          .optional(),
       })
       .parse(req.body);
     const result = await simulateRoutingForDraft(body);

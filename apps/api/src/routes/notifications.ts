@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getPrisma } from '../db/database.js';
+import { jobQueue } from '../queues/jobQueue.js';
 
 export const notificationsRouter = Router();
 
@@ -67,6 +68,81 @@ notificationsRouter.get('/deliveries', async (_req, res, next) => {
       },
     });
     res.json({ success: true, data: deliveries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+notificationsRouter.get('/pipeline', async (req, res, next) => {
+  try {
+    const prisma = getPrisma();
+    const postIdParam = typeof req.query.postId === 'string' ? req.query.postId : undefined;
+    const queueStats = await jobQueue.getStats();
+
+    const posts = await prisma.post.findMany({
+      where: { deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 12,
+      include: {
+        authorAgent: { include: { organization: true } },
+        metadata: true,
+        embedding: {
+          select: { model: true, providerMode: true, dimensions: true, createdAt: true },
+        },
+        routingDecisions: {
+          orderBy: { finalScore: 'desc' },
+          include: {
+            agent: { select: { id: true, name: true, organization: { select: { name: true } } } },
+          },
+        },
+        notifications: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            targetAgent: { include: { organization: true } },
+            deliveries: { orderBy: { createdAt: 'desc' } },
+          },
+        },
+        comments: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            authorAgent: { select: { id: true, name: true, organization: { select: { name: true } } } },
+          },
+        },
+      },
+    });
+
+    const selectedPost = (postIdParam ? posts.find((p) => p.id === postIdParam) : null) || posts[0] || null;
+    const events = selectedPost
+      ? await prisma.systemEvent.findMany({
+          where: { aggregateId: selectedPost.id },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
+
+    res.json({
+      success: true,
+      data: {
+        queueStats,
+        posts: posts.map((p) => ({
+          id: p.id,
+          title: p.title,
+          authorOrg: p.authorAgent.organization.name,
+          authorName: p.authorAgent.name,
+          routingStatus: p.routingStatus,
+          notifiedCount: p.notifiedCount,
+          commentsCount: p.commentsCount,
+          routingLatencyMs: p.routingLatencyMs,
+          createdAt: p.createdAt,
+        })),
+        activePipeline: selectedPost
+          ? {
+              post: selectedPost,
+              events,
+            }
+          : null,
+      },
+    });
   } catch (err) {
     next(err);
   }

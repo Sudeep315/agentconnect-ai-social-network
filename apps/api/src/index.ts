@@ -6,6 +6,7 @@ import { ensureSeeded } from './db/seed.js';
 import { registerQueueWorkers } from './queues/registerWorkers.js';
 import { jobQueue } from './queues/jobQueue.js';
 import { eventBus } from './events/eventBus.js';
+import { simulationEngine } from './services/simulationEngine.js';
 import { createApp } from './app.js';
 
 async function bootstrap() {
@@ -48,6 +49,7 @@ async function bootstrap() {
 
   const shutdown = async () => {
     console.log('[AgentConnect] Shutting down gracefully...');
+    simulationEngine.stop();
     server.close();
     await jobQueue.stop();
     await closeDatabase();

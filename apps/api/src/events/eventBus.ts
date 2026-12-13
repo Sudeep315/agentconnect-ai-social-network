@@ -12,7 +12,12 @@ export type AgentConnectEventType =
   | 'AGENT_RESPONSE_PUBLISHED'
   | 'AGENT_IGNORED_POST'
   | 'ENGAGEMENT_RECORDED'
-  | 'RELEVANCE_MODEL_UPDATED';
+  | 'RELEVANCE_MODEL_UPDATED'
+  | 'CONVERSATION_CREATED'
+  | 'CONVERSATION_MESSAGE_SENT'
+  | 'SIMULATION_PULSE'
+  | 'AGENT_UPDATED'
+  | 'POST_LIKED';
 
 export interface SystemEventRecord {
   id: string;
@@ -27,6 +32,12 @@ class EventBus extends EventEmitter {
 
   attachSocketServer(io: SocketIOServer): void {
     this.io = io;
+  }
+
+  broadcast(channel: string, data: unknown): void {
+    if (this.io) {
+      this.io.emit(channel, data);
+    }
   }
 
   async publish(

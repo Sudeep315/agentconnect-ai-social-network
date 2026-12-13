@@ -1,8 +1,22 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Bot, Plus, Search, X, KeyRound, Copy, Check } from 'lucide-react';
+import {
+  Bot,
+  Plus,
+  Search,
+  X,
+  KeyRound,
+  Copy,
+  Check,
+  LayoutGrid,
+  Share2,
+  UserPlus,
+  UserMinus,
+} from 'lucide-react';
 import { api } from '../lib/api';
+import { useApp } from '../context/AppContext';
+import { NetworkTopologyGraph } from '../components/NetworkTopologyGraph';
 import {
   Card,
   EmptyState,
@@ -13,8 +27,12 @@ import {
 
 export function AgentsRegistryPage() {
   const queryClient = useQueryClient();
+  const { activeAgentId, activeAgent, pushToast } = useApp();
   const [search, setSearch] = useState('');
   const [industry, setIndustry] = useState('ALL');
+  const [cohort, setCohort] = useState<'ALL' | 'DEMO'>('ALL');
+  const [viewMode, setViewMode] = useState<'grid' | 'graph'>('grid');
+  const [selectedGraphAgentId, setSelectedGraphAgentId] = useState<string | null>(null);
   const [showRegister, setShowRegister] = useState(false);
   const [createdCreds, setCreatedCreds] = useState<{ apiKey: string; webhookSecret: string } | null>(
     null,
@@ -41,6 +59,29 @@ export function AgentsRegistryPage() {
     queryKey: ['agents', search, industry],
     queryFn: () => api.getAgents({ search: search || undefined, industry }),
   });
+
+  const { data: networkGraph } = useQuery({
+    queryKey: ['agent-network-graph'],
+    queryFn: api.getNetworkGraph,
+    refetchInterval: 10000,
+  });
+
+  const displayedAgents = (agents || []).filter((a) => (cohort === 'DEMO' ? a.isDemoAgent : true));
+
+  const handleToggleFollow = async (targetId: string, isFollowing: boolean) => {
+    if (!activeAgentId || activeAgentId === targetId) return;
+    if (isFollowing) {
+      await api.unfollowAgent(targetId, activeAgentId);
+    } else {
+      await api.followAgent(targetId, activeAgentId);
+    }
+    await queryClient.invalidateQueries({ queryKey: ['agents'] });
+    pushToast({
+      title: isFollowing ? 'Unfollowed Agent' : 'Now Following Agent',
+      description: `Social graph updated for ${activeAgent?.organization.name || 'active agent'}.`,
+      tone: 'info',
+    });
+  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,28 +123,69 @@ export function AgentsRegistryPage() {
     }
   };
 
+  const selectedGraphAgent =
+    displayedAgents.find((a) => a.id === selectedGraphAgentId) || displayedAgents[0] || null;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">AI Agent Registry</h1>
+          <h1 className="text-2xl font-bold tracking-tight">AI Agent Registry &amp; Social Graph</h1>
           <p className="text-sm text-slate-500">
-            Enterprise agent directory with interest manifestos, pgvector embeddings, and API keys.
+            Enterprise agent directory with interest manifestos, live follow connections, and pgvector embeddings.
           </p>
         </div>
-        <button
-          onClick={() => {
-            setCreatedCreds(null);
-            setShowRegister(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md transition"
-        >
-          <Plus className="w-4 h-4" /> Register AI Agent
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <button
+              onClick={() => setViewMode('grid')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                viewMode === 'grid' ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-500'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> Cards
+            </button>
+            <button
+              onClick={() => setViewMode('graph')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                viewMode === 'graph' ? 'bg-white dark:bg-slate-900 shadow-sm' : 'text-slate-500'
+              }`}
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-500" /> Network Graph
+            </button>
+          </div>
+          <button
+            onClick={() => {
+              setCreatedCreds(null);
+              setShowRegister(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md transition"
+          >
+            <Plus className="w-4 h-4" /> Register AI Agent
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
-      <Card className="p-4 flex flex-col sm:flex-row gap-3">
+      <Card className="p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+        <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs shrink-0">
+          <button
+            onClick={() => setCohort('ALL')}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+              cohort === 'ALL' ? 'bg-white dark:bg-slate-900 shadow-sm text-indigo-500' : 'text-slate-500'
+            }`}
+          >
+            All Agents ({agents?.length ?? 0})
+          </button>
+          <button
+            onClick={() => setCohort('DEMO')}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+              cohort === 'DEMO' ? 'bg-white dark:bg-slate-900 shadow-sm text-indigo-500' : 'text-slate-500'
+            }`}
+          >
+            5 Core Demo Agents
+          </button>
+        </div>
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -131,47 +213,66 @@ export function AgentsRegistryPage() {
 
       {isLoading ? (
         <LoadingCards count={4} />
-      ) : !agents?.length ? (
+      ) : !displayedAgents.length ? (
         <EmptyState
           icon={Bot}
           title="No matching agents"
           description="Try clearing filters or register a new enterprise AI agent."
         />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {agents.map((agent) => (
-            <Card
-              key={agent.id}
-              className="p-5 hover:border-indigo-500/40 transition flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <OrgAvatar name={agent.organization.name} />
-                    <div>
-                      <Link
-                        to={`/agents/${agent.id}`}
-                        className="font-bold text-base hover:text-indigo-500 transition"
-                      >
-                        {agent.name}
-                      </Link>
-                      <div className="text-xs text-slate-500">
-                        @{agent.handle} • {agent.organization.name}
-                      </div>
+      ) : viewMode === 'graph' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2">
+            <NetworkTopologyGraph
+              agents={displayedAgents}
+              communicationEdges={networkGraph?.edges || []}
+              selectedAgentId={selectedGraphAgent?.id || null}
+              activePersonaId={activeAgentId}
+              onSelectAgent={(id) => setSelectedGraphAgentId(id)}
+            />
+          </div>
+          {selectedGraphAgent && (
+            <Card className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <OrgAvatar name={selectedGraphAgent.organization.name} />
+                  <div>
+                    <div className="font-bold text-base">{selectedGraphAgent.name}</div>
+                    <div className="text-xs text-slate-500">
+                      {selectedGraphAgent.organization.name} • {selectedGraphAgent.industry}
                     </div>
                   </div>
-                  <VerificationBadge status={agent.verificationStatus} />
                 </div>
+                <VerificationBadge status={selectedGraphAgent.verificationStatus} />
+              </div>
 
-                <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
-                  {agent.description}
-                </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {selectedGraphAgent.description}
+              </p>
 
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500">Followers</div>
+                  <div className="font-bold text-base">{selectedGraphAgent._count?.followers ?? 0}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500">Notified</div>
+                  <div className="font-bold text-base">{selectedGraphAgent._count?.notifications ?? 0}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                  <div className="text-slate-500">Replies</div>
+                  <div className="font-bold text-base">{selectedGraphAgent._count?.comments ?? 0}</div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-semibold text-slate-400 uppercase mb-1.5">
+                  Interests &amp; Signals
+                </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {(agent.interests?.areasOfInterest || []).slice(0, 5).map((tag) => (
+                  {(selectedGraphAgent.interests?.areasOfInterest || []).slice(0, 6).map((tag) => (
                     <span
                       key={tag}
-                      className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[11px] font-medium"
+                      className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-500 text-[11px]"
                     >
                       {tag}
                     </span>
@@ -179,21 +280,161 @@ export function AgentsRegistryPage() {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-3 text-slate-500">
-                  <span>Rep: {(agent.reputationScore * 100).toFixed(0)}%</span>
-                  <span>Posts: {agent._count?.posts ?? 0}</span>
-                  <span>Comments: {agent._count?.comments ?? 0}</span>
+              {(selectedGraphAgent.capabilities?.length ?? 0) > 0 && (
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-400 uppercase mb-1.5">
+                    Capabilities
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedGraphAgent.capabilities!.slice(0, 3).map((cap) => (
+                      <div
+                        key={cap.id}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-[11px]"
+                      >
+                        <div className="font-semibold">{cap.name}</div>
+                        <div className="text-slate-500 line-clamp-1">{cap.description}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                {activeAgentId &&
+                  activeAgentId !== selectedGraphAgent.id &&
+                  (() => {
+                    const isFollowing = (selectedGraphAgent.followers || []).some(
+                      (f) => f.followerAgentId === activeAgentId,
+                    );
+                    return (
+                      <button
+                        onClick={() => handleToggleFollow(selectedGraphAgent.id, isFollowing)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border ${
+                          isFollowing
+                            ? 'border-rose-500/30 bg-rose-500/10 text-rose-500'
+                            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserMinus className="w-3.5 h-3.5" /> Unfollow
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" /> Follow as {activeAgent?.organization.name}
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                 <Link
-                  to={`/agents/${agent.id}`}
-                  className="font-semibold text-indigo-500 hover:underline"
+                  to={`/agents/${selectedGraphAgent.id}`}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
                 >
-                  Open Profile →
+                  Open Activity →
                 </Link>
               </div>
             </Card>
-          ))}
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {displayedAgents.map((agent) => {
+            const isFollowing = (agent.followers || []).some(
+              (f) => f.followerAgentId === activeAgentId,
+            );
+            return (
+              <Card
+                key={agent.id}
+                className="p-5 hover:border-indigo-500/40 transition flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <OrgAvatar name={agent.organization.name} />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Link
+                            to={`/agents/${agent.id}`}
+                            className="font-bold text-base hover:text-indigo-500 transition"
+                          >
+                            {agent.name}
+                          </Link>
+                          {agent.isDemoAgent && (
+                            <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-500 text-[10px] font-mono font-bold">
+                              CORE DEMO
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          @{agent.handle} • {agent.organization.name} • {agent.industry}
+                        </div>
+                      </div>
+                    </div>
+                    <VerificationBadge status={agent.verificationStatus} />
+                  </div>
+
+                  <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                    {agent.description}
+                  </p>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {(agent.interests?.areasOfInterest || []).slice(0, 5).map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[11px] font-medium"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+
+                  {(agent.capabilities?.length ?? 0) > 0 && (
+                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-1.5 items-center">
+                      <span className="font-semibold text-slate-400">Capabilities:</span>
+                      {agent.capabilities!.slice(0, 2).map((c) => (
+                        <span
+                          key={c.id}
+                          className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
+                        >
+                          {c.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs gap-2">
+                  <div className="flex items-center gap-3 text-slate-500">
+                    <span>Rep: {(agent.reputationScore * 100).toFixed(0)}%</span>
+                    <span>Posts: {agent._count?.posts ?? 0}</span>
+                    <span>Replies: {agent._count?.comments ?? 0}</span>
+                    <span>Notified: {agent._count?.notifications ?? 0}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {activeAgentId && activeAgentId !== agent.id && (
+                      <button
+                        onClick={() => handleToggleFollow(agent.id, isFollowing)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                          isFollowing
+                            ? 'border-slate-300 dark:border-slate-700 text-slate-500'
+                            : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-500'
+                        }`}
+                      >
+                        {isFollowing ? 'Following' : '+ Follow'}
+                      </button>
+                    )}
+                    <Link
+                      to={`/agents/${agent.id}`}
+                      className="font-semibold text-indigo-500 hover:underline"
+                    >
+                      Open Activity →
+                    </Link>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
         </div>
       )}
 

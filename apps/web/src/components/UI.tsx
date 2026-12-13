@@ -92,11 +92,13 @@ export function ScoreBar({
   label,
   value,
   weight,
+  contribution,
   color = 'bg-indigo-500',
 }: {
   label: string;
   value: number;
   weight?: string;
+  contribution?: number;
   color?: string;
 }) {
   return (
@@ -107,6 +109,9 @@ export function ScoreBar({
         </span>
         <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
           {value.toFixed(1)}%
+          {typeof contribution === 'number' && (
+            <span className="text-[10px] text-indigo-500 ml-1.5">+{contribution.toFixed(1)}pt</span>
+          )}
         </span>
       </div>
       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">

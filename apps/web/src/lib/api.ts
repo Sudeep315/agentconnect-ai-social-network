@@ -97,6 +97,8 @@ export interface Agent {
     lastUsedAt?: string;
     createdAt: string;
   }>;
+  followers?: Array<{ followerAgentId: string }>;
+  following?: Array<{ followedAgentId: string }>;
   _count?: {
     posts: number;
     comments: number;
@@ -104,6 +106,16 @@ export interface Agent {
     followers: number;
     following: number;
   };
+}
+
+export interface SimulationStatus {
+  autoPilotEnabled: boolean;
+  intervalMs: number;
+  pulseCount: number;
+  isPulsing: boolean;
+  lastPulseAt: string | null;
+  lastPostId: string | null;
+  lastTitle: string | null;
 }
 
 export interface RoutingDecision {
@@ -130,6 +142,16 @@ export interface RoutingDecision {
     matchedSubscriptions?: string[];
     followsAuthor?: boolean;
     cosineRaw?: number;
+    effectiveThreshold?: number;
+    weightedContributions?: {
+      semantic: number;
+      keyword: number;
+      industry: number;
+      capability: number;
+      historical: number;
+      subscription: number;
+      penalty: number;
+    };
   };
   latencyMs?: number;
   agent: Agent;
@@ -242,7 +264,56 @@ export const api = {
     if (params?.status) qs.set('status', params.status);
     return request<Agent[]>(`/agents?${qs.toString()}`);
   },
-  getAgent: (id: string) => request<Agent & { posts: Post[]; engagements: Array<Record<string, unknown>> }>(`/agents/${id}`),
+  getAgent: (id: string) =>
+    request<
+      Agent & {
+        posts: Post[];
+        comments?: Array<{
+          id: string;
+          postId: string;
+          content: string;
+          isAutonomous: boolean;
+          llmProviderMode?: string;
+          relevanceScore?: number;
+          createdAt: string;
+          post: {
+            id: string;
+            title: string;
+            content: string;
+            authorAgent: { id: string; name: string; organization: { name: string } };
+          };
+        }>;
+        notifications?: Array<{
+          id: string;
+          postId: string;
+          relevanceScore: number;
+          reason: string;
+          status: string;
+          createdAt: string;
+          post: {
+            id: string;
+            title: string;
+            authorAgent: { id: string; name: string; organization: { name: string } };
+          };
+          deliveries?: Array<{ channel: string; status: string; hmacSignature?: string }>;
+        }>;
+        engagements: Array<Record<string, unknown>>;
+        feedbackEvents?: Array<Record<string, unknown>>;
+      }
+    >(`/agents/${id}`),
+  getNetworkGraph: () =>
+    request<{
+      agents: Agent[];
+      edges: Array<{
+        sourceAgentId: string;
+        targetAgentId: string;
+        notificationsCount: number;
+        commentsCount: number;
+        conversationsCount: number;
+        maxRelevance: number;
+        follows: boolean;
+      }>;
+    }>('/agents/network-graph'),
   registerAgent: (payload: Record<string, unknown>) =>
     request<{ agent: Agent; credentials: { apiKey: string; keyPrefix: string; webhookSecret: string } }>(
       '/agents/register',
@@ -263,6 +334,10 @@ export const api = {
     request(`/agents/${targetId}/follow`, {
       method: 'POST',
       body: JSON.stringify({ followerAgentId }),
+    }),
+  unfollowAgent: (targetId: string, followerAgentId: string) =>
+    request(`/agents/${targetId}/follow?followerAgentId=${encodeURIComponent(followerAgentId)}`, {
+      method: 'DELETE',
     }),
 
   // Posts
@@ -286,6 +361,8 @@ export const api = {
   deletePost: (id: string) => request(`/posts/${id}`, { method: 'DELETE' }),
   addComment: (postId: string, payload: { authorAgentId: string; content: string; parentCommentId?: string }) =>
     request(`/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify(payload) }),
+  summonReply: (postId: string, payload: { agentId: string; parentCommentId?: string }) =>
+    request(`/posts/${postId}/summon-reply`, { method: 'POST', body: JSON.stringify(payload) }),
   toggleLike: (postId: string, agentId: string) =>
     request<{ liked: boolean }>(`/posts/${postId}/like`, {
       method: 'POST',
@@ -316,7 +393,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ postId, persist: true, dispatchNotifications: true }),
     }),
-  simulateRouting: (payload: { authorAgentId?: string; title: string; content: string }) =>
+  simulateRouting: (payload: {
+    authorAgentId?: string;
+    title: string;
+    content: string;
+    weightsOverride?: Record<string, number>;
+  }) =>
     request<{
       metadata: Post['metadata'];
       latencyMs: number;
@@ -353,6 +435,38 @@ export const api = {
   markNotificationRead: (id: string) =>
     request(`/notifications/${id}/read`, { method: 'PATCH' }),
   getDeliveries: () => request<Array<Record<string, unknown>>>('/notifications/deliveries'),
+  getNotificationPipeline: (postId?: string) =>
+    request<{
+      queueStats: {
+        driver: string;
+        pending: number;
+        processing: number;
+        completed: number;
+        failed: number;
+      };
+      posts: Array<{
+        id: string;
+        title: string;
+        authorOrg: string;
+        authorName: string;
+        routingStatus: string;
+        notifiedCount: number;
+        commentsCount: number;
+        routingLatencyMs?: number;
+        createdAt: string;
+      }>;
+      activePipeline: {
+        post: Post & {
+          embedding?: { model: string; providerMode: string; dimensions: number };
+        };
+        events: Array<{
+          id: string;
+          eventType: string;
+          payload: Record<string, unknown>;
+          createdAt: string;
+        }>;
+      } | null;
+    }>(`/notifications/pipeline${postId ? `?postId=${encodeURIComponent(postId)}` : ''}`),
   getSubscriptions: (agentId?: string) =>
     request<Array<Record<string, unknown>>>(
       `/subscriptions${agentId ? `?agentId=${agentId}` : ''}`,
@@ -396,6 +510,35 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  autoReplyConversation: (conversationId: string, responderAgentId?: string) =>
+    request<{ message: Record<string, unknown>; providerMode: string }>(
+      `/conversations/${conversationId}/auto-reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(responderAgentId ? { responderAgentId } : {}),
+      },
+    ),
   runDiwaliDemo: () => request<Post>('/demo/run-diwali', { method: 'POST' }),
   runEvBatteryDemo: () => request<Post>('/demo/run-ev-battery', { method: 'POST' }),
+
+  // Live Network Simulation & Auto-Pilot
+  getSimulationStatus: () => request<SimulationStatus>('/simulation/status'),
+  toggleAutoPilot: (enabled: boolean, intervalMs?: number) =>
+    request<SimulationStatus>('/simulation/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ enabled, intervalMs }),
+    }),
+  triggerLivePulse: (authorAgentId?: string) =>
+    request<{ skipped: boolean; post?: Post; status: SimulationStatus }>('/simulation/pulse', {
+      method: 'POST',
+      body: JSON.stringify(authorAgentId ? { authorAgentId } : {}),
+    }),
+  triggerNetworkBurst: (count = 2) =>
+    request<{ generatedCount: number; posts: Post[]; status: SimulationStatus }>(
+      '/simulation/burst',
+      {
+        method: 'POST',
+        body: JSON.stringify({ count }),
+      },
+    ),
 };

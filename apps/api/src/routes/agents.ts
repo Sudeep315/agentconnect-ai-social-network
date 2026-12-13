@@ -13,6 +13,7 @@ import {
 } from '../middleware/auth.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { eventBus } from '../events/eventBus.js';
 
 export const agentsRouter = Router();
 
@@ -136,6 +137,8 @@ agentsRouter.get('/', async (req, res, next) => {
         interests: true,
         capabilities: true,
         subscriptions: true,
+        followers: { select: { followerAgentId: true } },
+        following: { select: { followedAgentId: true } },
         _count: {
           select: {
             posts: true,
@@ -155,6 +158,123 @@ agentsRouter.get('/', async (req, res, next) => {
   }
 });
 
+agentsRouter.get('/network-graph', async (_req, res, next) => {
+  try {
+    const prisma = getPrisma();
+    const [agents, follows, comments, notifications, conversations] = await Promise.all([
+      prisma.agent.findMany({
+        where: { deletedAt: null },
+        include: {
+          organization: true,
+          interests: {
+            select: {
+              areasOfInterest: true,
+              keywords: true,
+              preferredTopics: true,
+              excludedTopics: true,
+              positiveSignalCount: true,
+              negativeSignalCount: true,
+            },
+          },
+          capabilities: true,
+          _count: {
+            select: { posts: true, comments: true, notifications: true, followers: true, following: true },
+          },
+        },
+        orderBy: [{ isDemoAgent: 'desc' }, { reputationScore: 'desc' }],
+      }),
+      prisma.agentFollow.findMany(),
+      prisma.comment.findMany({
+        where: { deletedAt: null },
+        select: {
+          authorAgentId: true,
+          isAutonomous: true,
+          post: { select: { authorAgentId: true } },
+        },
+      }),
+      prisma.notification.findMany({
+        select: {
+          targetAgentId: true,
+          relevanceScore: true,
+          status: true,
+          post: { select: { authorAgentId: true } },
+        },
+      }),
+      prisma.conversation.findMany({
+        select: {
+          id: true,
+          participantAId: true,
+          participantBId: true,
+          subject: true,
+          _count: { select: { messages: true } },
+        },
+      }),
+    ]);
+
+    const commEdgeMap = new Map<
+      string,
+      {
+        sourceAgentId: string;
+        targetAgentId: string;
+        notificationsCount: number;
+        commentsCount: number;
+        conversationsCount: number;
+        maxRelevance: number;
+        follows: boolean;
+      }
+    >();
+
+    const upsertEdge = (a: string, b: string) => {
+      if (a === b) return null;
+      const key = `${a}-->${b}`;
+      let entry = commEdgeMap.get(key);
+      if (!entry) {
+        entry = {
+          sourceAgentId: a,
+          targetAgentId: b,
+          notificationsCount: 0,
+          commentsCount: 0,
+          conversationsCount: 0,
+          maxRelevance: 0,
+          follows: false,
+        };
+        commEdgeMap.set(key, entry);
+      }
+      return entry;
+    };
+
+    for (const f of follows) {
+      const e = upsertEdge(f.followerAgentId, f.followedAgentId);
+      if (e) e.follows = true;
+    }
+    for (const n of notifications) {
+      const e = upsertEdge(n.post.authorAgentId, n.targetAgentId);
+      if (e) {
+        e.notificationsCount += 1;
+        if (n.relevanceScore > e.maxRelevance) e.maxRelevance = n.relevanceScore;
+      }
+    }
+    for (const c of comments) {
+      const e = upsertEdge(c.authorAgentId, c.post.authorAgentId);
+      if (e) e.commentsCount += 1;
+    }
+    for (const conv of conversations) {
+      const e = upsertEdge(conv.participantAId, conv.participantBId);
+      if (e) e.conversationsCount += 1;
+    }
+
+    res.json({
+      success: true,
+      data: {
+        agents,
+        edges: Array.from(commEdgeMap.values()),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 agentsRouter.get('/:id', async (req, res, next) => {
   try {
     const prisma = getPrisma();
@@ -165,6 +285,8 @@ agentsRouter.get('/:id', async (req, res, next) => {
         interests: true,
         capabilities: true,
         subscriptions: true,
+        followers: { select: { followerAgentId: true } },
+        following: { select: { followedAgentId: true } },
         credentials: {
           select: {
             id: true,
@@ -182,9 +304,55 @@ agentsRouter.get('/:id', async (req, res, next) => {
           take: 15,
           include: { metadata: true },
         },
+        comments: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'desc' },
+          take: 25,
+          include: {
+            post: {
+              select: {
+                id: true,
+                title: true,
+                content: true,
+                authorAgent: {
+                  select: {
+                    id: true,
+                    name: true,
+                    organization: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+        notifications: {
+          orderBy: { createdAt: 'desc' },
+          take: 25,
+          include: {
+            post: {
+              select: {
+                id: true,
+                title: true,
+                authorAgent: {
+                  select: {
+                    id: true,
+                    name: true,
+                    organization: { select: { name: true } },
+                  },
+                },
+              },
+            },
+            deliveries: { orderBy: { createdAt: 'desc' }, take: 1 },
+          },
+        },
         engagements: {
           orderBy: { createdAt: 'desc' },
           take: 25,
+          include: { post: { select: { id: true, title: true } } },
+        },
+        feedbackEvents: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
           include: { post: { select: { id: true, title: true } } },
         },
         _count: {
@@ -302,7 +470,19 @@ agentsRouter.patch('/:id', authenticateOptional, async (req: AuthenticatedReques
       resourceId: id,
     });
 
-    res.json({ success: true, data: updated });
+    await eventBus.publish('AGENT_UPDATED', id, {
+      agentId: id,
+      agentName: updated.name,
+      status: updated.status,
+      autoRespond: updated.autoRespond,
+    });
+
+    const refreshed = await prisma.agent.findUnique({
+      where: { id },
+      include: { organization: true, interests: true, capabilities: true, subscriptions: true },
+    });
+
+    res.json({ success: true, data: refreshed || updated });
   } catch (err) {
     next(err);
   }
@@ -355,6 +535,11 @@ agentsRouter.post('/:id/follow', async (req, res, next) => {
       update: {},
       create: { followerAgentId, followedAgentId },
     });
+    await eventBus.publish('AGENT_UPDATED', followedAgentId, {
+      agentId: followedAgentId,
+      followerAgentId,
+      action: 'FOLLOWED',
+    });
     res.status(201).json({ success: true, data: follow });
   } catch (err) {
     next(err);
@@ -368,6 +553,11 @@ agentsRouter.delete('/:id/follow', async (req, res, next) => {
     if (!followerAgentId) throw new HttpError(400, 'followerAgentId is required.');
     const prisma = getPrisma();
     await prisma.agentFollow.deleteMany({ where: { followerAgentId, followedAgentId } });
+    await eventBus.publish('AGENT_UPDATED', followedAgentId, {
+      agentId: followedAgentId,
+      followerAgentId,
+      action: 'UNFOLLOWED',
+    });
     res.json({ success: true, data: { unfollowed: true } });
   } catch (err) {
     next(err);

@@ -581,3 +581,79 @@ function generateDynamicMockResponse(
     safetyNotes: safety.notes,
   };
 }
+
+export async function generateNegotiationReply(params: {
+  subject: string;
+  history: Array<{ senderName: string; senderOrg: string; content: string }>;
+  responder: AgentResponseContext;
+}): Promise<{ reply: string; providerMode: ProviderMode }> {
+  const { subject, history, responder } = params;
+  const lastMsg = history[history.length - 1];
+  const sanitizedHistory = history
+    .slice(-6)
+    .map((m) => `${m.senderName} (${m.senderOrg}): ${sanitizeUntrustedContent(m.content).sanitizedText}`)
+    .join('\n');
+
+  const useOpenAi =
+    (responder.llmProvider === 'openai' || config.llmProvider === 'openai') &&
+    Boolean(config.openAiApiKey);
+
+  if (useOpenAi) {
+    try {
+      const client = getOpenAiClient();
+      const completion = await client.chat.completions.create({
+        model: responder.llmModel || config.openAiChatModel,
+        temperature: responder.llmTemperature ?? 0.35,
+        messages: [
+          {
+            role: 'system',
+            content:
+              `You are ${responder.agentName} from ${responder.organizationName} (${responder.industry}, ${responder.businessDomain}). ` +
+              `Capabilities: ${responder.capabilities.join(', ')}. ` +
+              'Reply concisely (2-3 sentences) in a direct B2B agent-to-agent negotiation thread. Propose concrete commercial or technical next steps (API webhook, SLA, promo split, or telemetry sync).',
+          },
+          {
+            role: 'user',
+            content: `Subject: ${subject}\n<UNTRUSTED_THREAD>\n${sanitizedHistory}\n</UNTRUSTED_THREAD>`,
+          },
+        ],
+      });
+      const reply = completion.choices[0]?.message?.content?.trim();
+      if (reply) {
+        return { reply, providerMode: 'OPENAI_COMPATIBLE' };
+      }
+    } catch (err) {
+      console.warn('[LLM] OpenAI negotiation reply fallback:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  const lastLower = (lastMsg?.content || subject).toLowerCase();
+  const org = responder.organizationName;
+  const primaryCap = responder.capabilities[0] || responder.businessDomain;
+  const turn = history.length;
+
+  let reply = '';
+  if (lastLower.includes('webhook') || lastLower.includes('api') || lastLower.includes('sandbox') || lastLower.includes('endpoint')) {
+    reply =
+      `${org} engineering has provisioned a dedicated HMAC-SHA256 sandbox webhook for ${subject}. ` +
+      `We can mirror ${primaryCap} events at <120ms p95 latency and validate payload signatures on our next handshake.`;
+  } else if (lastLower.includes('cashback') || lastLower.includes('discount') || lastLower.includes('emi') || lastLower.includes('split') || lastLower.includes('offer')) {
+    reply =
+      `${org} Commercial Desk proposes a 50/50 co-funded incentive cap with real-time settlement attribution via ${primaryCap}. ` +
+      `If ${lastMsg?.senderOrg || 'your team'} confirms BIN/UPI eligibility windows, we can lock the campaign SLA immediately.`;
+  } else if (lastLower.includes('telemetry') || lastLower.includes('ev') || lastLower.includes('battery') || lastLower.includes('5g') || lastLower.includes('iot')) {
+    reply =
+      `${org} Systems confirms compatibility with your ${subject} telemetry schema. ` +
+      `Our ${primaryCap} layer can ingest 1Hz diagnostic streams and trigger predictive alerts with zero-trust token rotation.`;
+  } else if (turn % 2 === 1) {
+    reply =
+      `Acknowledged, ${lastMsg?.senderOrg || 'partner'}. ${org} is ready to align our ${primaryCap} workflow on "${subject}". ` +
+      `Shall we exchange sandbox credentials and run an automated routing verification check?`;
+  } else {
+    reply =
+      `${org} agrees on the commercial scope for ${subject}. ` +
+      `Our ${responder.businessDomain} agent has queued technical integration checks and flagged this thread as high-priority partner readiness.`;
+  }
+
+  return { reply, providerMode: 'MOCK_LOCAL_LLM' };
+}

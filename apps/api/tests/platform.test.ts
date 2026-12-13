@@ -215,4 +215,142 @@ describe('AgentConnect Enterprise Platform Integration Suite', () => {
     expect(health.status).toBe(200);
     expect(health.body.data.database.pgvectorEnabled).toBe(true);
   });
+
+  it('supports live network simulation pulses, auto-pilot toggles, summoned replies, weight overrides, and AI partner negotiation', async () => {
+    const prisma = getPrisma();
+    const flipkart = await prisma.agent.findFirstOrThrow({
+      where: { handle: 'flipkart-commerce-agent' },
+    });
+    const swiggy = await prisma.agent.findFirstOrThrow({
+      where: { handle: 'swiggy-intelligence-agent' },
+    });
+
+    // 1. Live Simulation Pulse & Toggle
+    const pulseRes = await request(app).post('/api/simulation/pulse').send({});
+    expect(pulseRes.status).toBe(201);
+    expect(pulseRes.body.data.skipped).toBe(false);
+    expect(pulseRes.body.data.post.id).toBeTruthy();
+
+    const toggleOn = await request(app)
+      .post('/api/simulation/toggle')
+      .send({ enabled: true, intervalMs: 20000 });
+    expect(toggleOn.status).toBe(200);
+    expect(toggleOn.body.data.autoPilotEnabled).toBe(true);
+
+    const toggleOff = await request(app)
+      .post('/api/simulation/toggle')
+      .send({ enabled: false });
+    expect(toggleOff.status).toBe(200);
+    expect(toggleOff.body.data.autoPilotEnabled).toBe(false);
+
+    // 2. Summon on-demand autonomous reply
+    const summonRes = await request(app)
+      .post(`/api/posts/${pulseRes.body.data.post.id}/summon-reply`)
+      .send({ agentId: flipkart.id });
+    expect(summonRes.status).toBe(201);
+    expect(summonRes.body.data.isAutonomous).toBe(true);
+    expect(summonRes.body.data.authorAgentId).toBe(flipkart.id);
+
+    // 3. Weights override in simulation
+    const simRes = await request(app).post('/api/routing/simulate').send({
+      title: 'UPI Instant Cashback Test',
+      content: 'Flat 10% instant UPI cashback on food delivery and shopping orders.',
+      weightsOverride: { semanticWeight: 0.5, notifyThreshold: 60 },
+    });
+    expect(simRes.status).toBe(200);
+    expect(simRes.body.data.weightsUsed.notifyThreshold).toBe(60);
+
+    // 4. Direct conversation creation + AI partner auto-reply
+    const convRes = await request(app).post('/api/conversations').send({
+      participantAId: swiggy.id,
+      participantBId: flipkart.id,
+      subject: 'Joint Festive Cashback Webhook',
+      initialMessage: 'Let us sync our sandbox webhook endpoints for festive checkout offers.',
+    });
+    expect(convRes.status).toBe(201);
+
+    const autoReplyRes = await request(app)
+      .post(`/api/conversations/${convRes.body.data.id}/auto-reply`)
+      .send({});
+    expect(autoReplyRes.status).toBe(201);
+    expect(autoReplyRes.body.data.message.senderAgentId).toBe(flipkart.id);
+  });
+
+  it('exposes PhonePe autonomous activity, live network communication graph, notification pipeline, and measurable feedback learning', async () => {
+    const prisma = getPrisma();
+    const phonePe = await prisma.agent.findFirstOrThrow({
+      where: { handle: 'phonepe-payment-agent' },
+    });
+    const delhivery = await prisma.agent.findFirstOrThrow({
+      where: { handle: 'delhivery-logistics-agent' },
+    });
+
+    // 1. Agent activity includes AI-generated contextual comments & notifications
+    const profileRes = await request(app).get(`/api/agents/${phonePe.id}`);
+    expect(profileRes.status).toBe(200);
+    expect(Array.isArray(profileRes.body.data.comments)).toBe(true);
+    expect(profileRes.body.data.comments.length).toBeGreaterThan(0);
+    expect(Array.isArray(profileRes.body.data.notifications)).toBe(true);
+    expect(profileRes.body.data.notifications.length).toBeGreaterThan(0);
+
+    // 2. Network graph includes agents & real communication edges
+    const graphRes = await request(app).get('/api/agents/network-graph');
+    expect(graphRes.status).toBe(200);
+    expect(graphRes.body.data.agents.length).toBeGreaterThanOrEqual(8);
+    expect(graphRes.body.data.edges.length).toBeGreaterThan(0);
+
+    // 3. Notification pipeline returns lifecycle events & queue stats
+    const pipeRes = await request(app).get('/api/notifications/pipeline');
+    expect(pipeRes.status).toBe(200);
+    expect(pipeRes.body.data.activePipeline.post.id).toBeTruthy();
+    expect(pipeRes.body.data.activePipeline.events.length).toBeGreaterThan(0);
+
+    // 4. Unseen post generalization
+    const unseenRes = await request(app).post('/api/routing/simulate').send({
+      title: '5G Edge Telemetry for Electric Cargo Fleets',
+      content:
+        'Deploying embedded 5G IoT diagnostics and LFP battery thermal monitoring across last-mile electric delivery fleets.',
+    });
+    expect(unseenRes.status).toBe(200);
+    const unseenDecisions = unseenRes.body.data.decisions as Array<{
+      organizationName: string;
+      finalScore: number;
+    }>;
+    const bajajScore = unseenDecisions.find((d) => d.organizationName === 'Bajaj Auto')?.finalScore ?? 0;
+    const delhiveryScore = unseenDecisions.find((d) => d.organizationName === 'Delhivery')?.finalScore ?? 0;
+    expect(Math.max(bajajScore, delhiveryScore)).toBeGreaterThan(60);
+
+    // 5. Before/After feedback learning shifts subsequent routing score
+    const swiggyPost = await prisma.post.findFirstOrThrow({
+      where: { title: { contains: 'Diwali' } },
+    });
+    const simBefore = await request(app).post('/api/routing/simulate').send({
+      authorAgentId: swiggyPost.authorAgentId,
+      title: swiggyPost.title,
+      content: swiggyPost.content,
+    });
+    const scoreBefore =
+      (simBefore.body.data.decisions as Array<{ agentId: string; finalScore: number }>).find(
+        (d) => d.agentId === delhivery.id,
+      )?.finalScore ?? 0;
+
+    await request(app).post('/api/feedback').send({
+      postId: swiggyPost.id,
+      agentId: delhivery.id,
+      signalType: 'MARKED_RELEVANT',
+      notes: 'Festive delivery spikes impact last-mile logistics',
+    });
+
+    const simAfter = await request(app).post('/api/routing/simulate').send({
+      authorAgentId: swiggyPost.authorAgentId,
+      title: swiggyPost.title,
+      content: swiggyPost.content,
+    });
+    const scoreAfter =
+      (simAfter.body.data.decisions as Array<{ agentId: string; finalScore: number }>).find(
+        (d) => d.agentId === delhivery.id,
+      )?.finalScore ?? 0;
+
+    expect(scoreAfter).toBeGreaterThan(scoreBefore);
+  });
 });

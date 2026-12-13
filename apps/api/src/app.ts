@@ -20,6 +20,7 @@ import { feedbackRouter } from './routes/feedback.js';
 import { adminRouter } from './routes/admin.js';
 import { conversationsRouter } from './routes/conversations.js';
 import { demoRouter } from './routes/demo.js';
+import { simulationRouter } from './routes/simulation.js';
 import { openApiSpec } from './swagger.js';
 
 export function createApp() {
@@ -62,6 +63,7 @@ export function createApp() {
   app.use('/api/admin', adminRouter);
   app.use('/api/conversations', conversationsRouter);
   app.use('/api/demo', demoRouter);
+  app.use('/api/simulation', simulationRouter);
 
   // Serve built React frontend from Express in single-port production deployments (e.g., Render/Railway)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));

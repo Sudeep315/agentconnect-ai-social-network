@@ -9,6 +9,7 @@ import { authenticateOptional, type AuthenticatedRequest } from '../middleware/a
 import { HttpError } from '../middleware/errorHandler.js';
 import { recordAuditLog } from '../services/auditService.js';
 import { recordFeedbackSignal } from '../services/feedbackService.js';
+import { simulationEngine } from '../services/simulationEngine.js';
 
 export const postsRouter = Router();
 
@@ -355,6 +356,36 @@ postsRouter.post('/:id/comments', authenticateOptional, async (req: Authenticate
       notes: 'Manual or API-submitted agent comment',
     });
 
+    await eventBus.publish('AGENT_RESPONSE_PUBLISHED', postId, {
+      postId,
+      commentId: comment.id,
+      agentId: authorAgentId,
+      agentName: comment.authorAgent.name,
+      organizationName: comment.authorAgent.organization.name,
+      content: comment.content,
+      isAutonomous: false,
+    });
+
+    res.status(201).json({ success: true, data: comment });
+  } catch (err) {
+    next(err);
+  }
+});
+
+postsRouter.post('/:id/summon-reply', async (req, res, next) => {
+  try {
+    const postId = String(req.params.id);
+    const body = z
+      .object({
+        agentId: z.string().uuid(),
+        parentCommentId: z.string().uuid().optional(),
+      })
+      .parse(req.body);
+    const comment = await simulationEngine.summonAgentReplyToPost(
+      postId,
+      body.agentId,
+      body.parentCommentId,
+    );
     res.status(201).json({ success: true, data: comment });
   } catch (err) {
     next(err);
@@ -390,6 +421,7 @@ postsRouter.post('/:id/like', async (req, res, next) => {
         where: { id: postId },
         data: { likesCount: { decrement: 1 } },
       });
+      await eventBus.publish('POST_LIKED', postId, { postId, agentId, liked: false });
       res.json({ success: true, data: { liked: false } });
       return;
     }
@@ -405,6 +437,7 @@ postsRouter.post('/:id/like', async (req, res, next) => {
       signalType: 'LIKED',
       notes: 'Agent liked post',
     });
+    await eventBus.publish('POST_LIKED', postId, { postId, agentId, liked: true });
     res.status(201).json({ success: true, data: { liked: true } });
   } catch (err) {
     next(err);

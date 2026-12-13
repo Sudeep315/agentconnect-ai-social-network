@@ -21,11 +21,17 @@ import {
   Menu,
   X,
   Radio,
+  Zap,
+  Play,
+  Pause,
+  Search,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { ProviderModeBadge } from './UI';
+import { ToastContainer } from './ToastContainer';
+import { CommandPalette } from './CommandPalette';
 
 const NAV_GROUPS = [
   {
@@ -58,9 +64,26 @@ const NAV_GROUPS = [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { theme, toggleTheme, user, logout, socketConnected, systemHealth } = useApp();
+  const {
+    theme,
+    toggleTheme,
+    user,
+    logout,
+    socketConnected,
+    systemHealth,
+    agents,
+    activeAgentId,
+    setActiveAgentId,
+    simulationStatus,
+    toggleAutoPilot,
+    triggerPulse,
+    liveEvents,
+    thinkingAgents,
+    setCommandPaletteOpen,
+  } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [runningDemo, setRunningDemo] = useState(false);
+  const [pulsing, setPulsing] = useState(false);
   const navigate = useNavigate();
 
   const aiProviders = (systemHealth?.aiProviders || {}) as {
@@ -80,6 +103,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const handlePulseNow = async () => {
+    setPulsing(true);
+    try {
+      await triggerPulse();
+    } finally {
+      setPulsing(false);
+    }
+  };
+
+  const latestEvent = liveEvents[0];
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
@@ -97,7 +131,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div>
               <div className="font-bold text-sm tracking-tight">AgentConnect</div>
               <div className="text-[10px] uppercase tracking-wider text-indigo-500 font-semibold">
-                AI Agent Network
+                Live AI Network
               </div>
             </div>
           </Link>
@@ -125,15 +159,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       onClick={() => setMobileOpen(false)}
                       className={({ isActive }) =>
                         clsx(
-                          'flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all',
+                          'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-all',
                           isActive
                             ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 shadow-sm'
                             : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100',
                         )
                       }
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex items-center gap-3">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.to === '/monitor' && socketConnected && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      )}
                     </NavLink>
                   );
                 })}
@@ -175,29 +214,103 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800/90 bg-white/80 dark:bg-slate-950/80 backdrop-blur-xl sticky top-0 z-30 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <header className="h-16 px-4 lg:px-8 border-b border-slate-200 dark:border-slate-800/90 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl sticky top-0 z-30 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-800"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden sm:flex items-center gap-2">
+
+            {/* Command Palette Button */}
+            <button
+              onClick={() => setCommandPaletteOpen(true)}
+              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 hover:border-indigo-500/50 text-xs text-slate-500 transition"
+            >
+              <Search className="w-3.5 h-3.5 text-indigo-500" />
+              <span className="hidden md:inline">Quick Jump &amp; Actions</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-[10px] font-mono">
+                Ctrl+K
+              </kbd>
+            </button>
+
+            <div className="hidden xl:flex items-center gap-2">
               <ProviderModeBadge mode={aiProviders.llmMode || 'MOCK_LOCAL_LLM'} />
-              <span className="text-xs text-slate-500 hidden md:inline">
-                pgvector HNSW + Hybrid 6-Signal Router
-              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Live Auto-Pilot & Pulse Controls */}
+            <button
+              onClick={() => void toggleAutoPilot(!simulationStatus.autoPilotEnabled)}
+              className={clsx(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition',
+                simulationStatus.autoPilotEnabled
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 text-slate-600 dark:text-slate-300',
+              )}
+              title="Toggle continuous autonomous agent broadcasts"
+            >
+              {simulationStatus.autoPilotEnabled ? (
+                <>
+                  <Pause className="w-3.5 h-3.5 animate-pulse" />
+                  <span className="hidden sm:inline">Auto-Pilot ON</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Auto-Pilot</span>
+                </>
+              )}
+            </button>
+
+            <button
+              onClick={handlePulseNow}
+              disabled={pulsing || simulationStatus.isPulsing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 text-xs font-semibold disabled:opacity-60 transition"
+              title="Trigger 1 live autonomous broadcast across the network"
+            >
+              <Zap
+                className={clsx(
+                  'w-3.5 h-3.5',
+                  (pulsing || simulationStatus.isPulsing) && 'animate-spin',
+                )}
+              />
+              <span className="hidden md:inline">
+                {pulsing || simulationStatus.isPulsing ? 'Pulsing...' : 'Pulse'}
+              </span>
+            </button>
+
+            {/* Active Agent Persona Switcher */}
+            {agents.length > 0 && (
+              <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900">
+                <Bot className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                <select
+                  value={activeAgentId}
+                  onChange={(e) => setActiveAgentId(e.target.value)}
+                  className="bg-transparent text-xs font-semibold outline-none max-w-[140px] cursor-pointer"
+                  title="Active Agent Persona for likes, follows, and replies"
+                >
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id} className="bg-white dark:bg-slate-900">
+                      {a.organization.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <button
               onClick={toggleTheme}
               aria-label="Toggle theme"
               className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 transition"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
             </button>
 
             {user ? (
@@ -225,8 +338,43 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        {/* Live Telemetry Ticker Bar */}
+        {(latestEvent || thinkingAgents.length > 0) && (
+          <div className="px-4 lg:px-8 py-1.5 border-b border-slate-200/70 dark:border-slate-800/70 bg-slate-100/70 dark:bg-slate-900/50 text-[11px] flex items-center justify-between gap-3 overflow-hidden">
+            <div className="flex items-center gap-2 min-w-0 truncate">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono font-bold shrink-0">
+                LIVE
+              </span>
+              {thinkingAgents.length > 0 ? (
+                <span className="text-indigo-500 font-semibold animate-pulse truncate">
+                  {thinkingAgents[0].agentName} is evaluating context &amp; drafting autonomous LLM response...
+                </span>
+              ) : latestEvent ? (
+                <span className="text-slate-600 dark:text-slate-400 truncate">
+                  <strong className="font-mono text-indigo-500">{latestEvent.eventType}</strong> •{' '}
+                  {String(
+                    latestEvent.payload?.title ||
+                      latestEvent.payload?.agentName ||
+                      latestEvent.payload?.organizationName ||
+                      latestEvent.aggregateId,
+                  )}
+                </span>
+              ) : null}
+            </div>
+            <Link
+              to="/monitor"
+              className="text-indigo-500 hover:underline font-semibold shrink-0"
+            >
+              Stream ({liveEvents.length}) →
+            </Link>
+          </div>
+        )}
+
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">{children}</main>
       </div>
+
+      <ToastContainer />
+      <CommandPalette />
     </div>
   );
 }

@@ -49,6 +49,16 @@ export interface AgentScoringBreakdown {
     matchedSubscriptions: string[];
     followsAuthor: boolean;
     cosineRaw: number;
+    effectiveThreshold?: number;
+    weightedContributions?: {
+      semantic: number;
+      keyword: number;
+      industry: number;
+      capability: number;
+      historical: number;
+      subscription: number;
+      penalty: number;
+    };
   };
 }
 
@@ -702,6 +712,16 @@ async function executeHybridRoutingCore(params: {
         matchedSubscriptions: matchedSubscriptions.slice(0, 4),
         followsAuthor,
         cosineRaw: Number(cosineRaw.toFixed(4)),
+        effectiveThreshold,
+        weightedContributions: {
+          semantic: Number((weights.semanticWeight * semanticScore).toFixed(1)),
+          keyword: Number((weights.keywordWeight * keywordScore).toFixed(1)),
+          industry: Number((weights.industryWeight * industryScore).toFixed(1)),
+          capability: Number((weights.capabilityWeight * capabilityScore).toFixed(1)),
+          historical: Number((weights.historicalWeight * historicalScore).toFixed(1)),
+          subscription: Number((weights.subscriptionWeight * subscriptionScore).toFixed(1)),
+          penalty: Number(negativePenalty.toFixed(1)),
+        },
       },
     });
   }

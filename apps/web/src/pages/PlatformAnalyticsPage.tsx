@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, RefreshCw } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -10,6 +11,8 @@ import {
   PieChart,
   Pie,
   Cell,
+  LineChart,
+  Line,
 } from 'recharts';
 import { api } from '../lib/api';
 import { Card, LoadingCards } from '../components/UI';
@@ -17,9 +20,15 @@ import { Card, LoadingCards } from '../components/UI';
 const COLORS = ['#6366f1', '#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6'];
 
 export function PlatformAnalyticsPage() {
-  const { data, isLoading } = useQuery({
+  const [selectedMetric, setSelectedMetric] = useState<'counts' | 'latency'>('counts');
+  const { data, isLoading, refetch, isFetching } = useQuery({
     queryKey: ['admin-analytics'],
     queryFn: api.getAdminAnalytics,
+  });
+
+  const { data: posts } = useQuery({
+    queryKey: ['posts-latest'],
+    queryFn: () => api.getPosts({ sort: 'latest' }),
   });
 
   if (isLoading || !data) return <LoadingCards count={4} />;
@@ -37,15 +46,32 @@ export function PlatformAnalyticsPage() {
     comments: a._count.comments,
   }));
 
+  const latencySeries = (posts || [])
+    .slice(0, 12)
+    .reverse()
+    .map((p, idx) => ({
+      signal: `#${idx + 1}`,
+      latencyMs: Number((p.routingLatencyMs ?? 0).toFixed(1)),
+      notified: p.notifiedCount,
+    }));
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <BarChart3 className="w-6 h-6 text-indigo-500" /> Platform Analytics
-        </h1>
-        <p className="text-sm text-slate-500">
-          Cross-organization routing efficiency, noise reduction, and engagement telemetry.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <BarChart3 className="w-6 h-6 text-indigo-500" /> Platform Analytics
+          </h1>
+          <p className="text-sm text-slate-500">
+            Cross-organization routing efficiency, noise reduction, and live engagement telemetry.
+          </p>
+        </div>
+        <button
+          onClick={() => void refetch()}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
+        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -64,23 +90,75 @@ export function PlatformAnalyticsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="p-5 space-y-4">
-          <h2 className="font-bold text-base">Notifications vs Autonomous Comments per Agent</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold text-base">
+              {selectedMetric === 'counts'
+                ? 'Notifications vs Autonomous Comments per Agent'
+                : 'Routing Latency (ms) Across Recent Signals'}
+            </h2>
+            <div className="flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]">
+              <button
+                onClick={() => setSelectedMetric('counts')}
+                className={`px-2.5 py-1 rounded-md font-semibold ${
+                  selectedMetric === 'counts'
+                    ? 'bg-white dark:bg-slate-900 shadow-sm text-indigo-500'
+                    : 'text-slate-500'
+                }`}
+              >
+                Engagement
+              </button>
+              <button
+                onClick={() => setSelectedMetric('latency')}
+                className={`px-2.5 py-1 rounded-md font-semibold ${
+                  selectedMetric === 'latency'
+                    ? 'bg-white dark:bg-slate-900 shadow-sm text-indigo-500'
+                    : 'text-slate-500'
+                }`}
+              >
+                Latency
+              </button>
+            </div>
+          </div>
+
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={agentChartData}>
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
-                <YAxis stroke="#94a3b8" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    border: '1px solid #334155',
-                    borderRadius: '12px',
-                    color: '#f8fafc',
-                  }}
-                />
-                <Bar dataKey="notifications" fill="#6366f1" radius={[6, 6, 0, 0]} name="Notified" />
-                <Bar dataKey="comments" fill="#10b981" radius={[6, 6, 0, 0]} name="Responded" />
-              </BarChart>
+              {selectedMetric === 'counts' ? (
+                <BarChart data={agentChartData}>
+                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
+                  <YAxis stroke="#94a3b8" fontSize={12} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      border: '1px solid #334155',
+                      borderRadius: '12px',
+                      color: '#f8fafc',
+                    }}
+                  />
+                  <Bar dataKey="notifications" fill="#6366f1" radius={[6, 6, 0, 0]} name="Notified" />
+                  <Bar dataKey="comments" fill="#10b981" radius={[6, 6, 0, 0]} name="Responded" />
+                </BarChart>
+              ) : (
+                <LineChart data={latencySeries}>
+                  <XAxis dataKey="signal" stroke="#94a3b8" fontSize={12} />
+                  <YAxis stroke="#94a3b8" fontSize={12} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      border: '1px solid #334155',
+                      borderRadius: '12px',
+                      color: '#f8fafc',
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="latencyMs"
+                    stroke="#0ea5e9"
+                    strokeWidth={2.5}
+                    dot={{ r: 4 }}
+                    name="Latency (ms)"
+                  />
+                </LineChart>
+              )}
             </ResponsiveContainer>
           </div>
         </Card>
